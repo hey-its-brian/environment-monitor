@@ -1,0 +1,237 @@
+esphome:
+  name: environment-monitor
+  friendly_name: Environment Monitor
+  on_boot:
+    priority: 600
+    then:
+      - output.turn_on: backlight_output
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+
+# ── Backlight (TFT LED pin → D32 / GPIO32) ────────────────────
+output:
+  - platform: gpio
+    pin: GPIO32
+    id: backlight_output
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Environment Monitor"
+    password: !secret ap_password
+
+captive_portal:
+
+# ── I2C bus (BH1750 + BMP180) ─────────────────────────────────
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+
+# ── SPI bus (TFT display) ─────────────────────────────────────
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+
+# ── Sensors ───────────────────────────────────────────────────
+sensor:
+  - platform: bmp085
+    temperature:
+      name: "Temperature"
+      id: bmp_temp
+      filters:
+        - lambda: return x * 9.0 / 5.0 + 32.0;
+      unit_of_measurement: "°F"
+      accuracy_decimals: 1
+    pressure:
+      name: "Pressure"
+      id: bmp_pressure
+      accuracy_decimals: 1
+    update_interval: 10s
+
+  - platform: dht
+    pin: GPIO27
+    model: DHT11
+    humidity:
+      name: "Humidity"
+      id: dht_humidity
+      accuracy_decimals: 0
+    temperature:
+      name: "DHT Temperature"
+      id: dht_temp_raw
+      filters:
+        - lambda: return x * 9.0 / 5.0 + 32.0;
+      unit_of_measurement: "°F"
+    update_interval: 10s
+
+  - platform: bh1750
+    name: "Illuminance"
+    id: bh1750_lux
+    address: 0x23
+    update_interval: 60s
+
+# ── Colors ────────────────────────────────────────────────────
+color:
+  - id: c_bg
+    hex: "080808"
+  - id: c_header_bg
+    hex: "001040"
+  - id: c_header_fg
+    hex: "00FFFF"
+  - id: c_accent
+    hex: "FF6600"
+  - id: c_label
+    hex: "505050"
+  - id: c_temp
+    hex: "FF6600"
+  - id: c_humid
+    hex: "00CCFF"
+  - id: c_press
+    hex: "00CC00"
+  - id: c_press_warn
+    hex: "FF6600"
+  - id: c_divider
+    hex: "1A1A1A"
+  - id: c_bar_bg
+    hex: "102030"
+  - id: c_white
+    hex: "FFFFFF"
+
+# ── Fonts (downloaded from Google Fonts at compile time) ───────
+font:
+  - file: "gfonts://Roboto"
+    id: font_header
+    size: 18
+
+  - file: "gfonts://Roboto"
+    id: font_label
+    size: 11
+
+  - file: "gfonts://Roboto"
+    id: font_value_large
+    size: 40
+
+  - file: "gfonts://Roboto"
+    id: font_value_medium
+    size: 30
+
+# ── Display ───────────────────────────────────────────────────
+display:
+  - platform: ili9xxx
+    model: ILI9341
+    cs_pin: GPIO15
+    dc_pin: GPIO26
+    reset_pin: GPIO4
+    rotation: 0
+    invert_colors: false
+    data_rate: 2MHz
+    update_interval: 10s
+    lambda: |-
+
+      // ── Background ──────────────────────────────────────────
+      it.fill(id(c_bg));
+
+      // ── Header ──────────────────────────────────────────────
+      it.filled_rectangle(0, 0, 240, 43, id(c_header_bg));
+      it.print(120, 12, id(font_header), id(c_header_fg), TextAlign::TOP_CENTER, "AIR QUALITY");
+      it.filled_rectangle(0, 43, 240, 3, id(c_accent));
+
+      // ────────────────────────────────────────────────────────
+      // TEMPERATURE ROW  (y 46-122)
+      // ────────────────────────────────────────────────────────
+
+      // Thermometer icon
+      it.filled_rectangle(23, 52, 10, 28, id(c_label));    // tube shell
+      it.filled_rectangle(25, 53,  6, 10, id(c_bg));       // empty top
+      it.filled_rectangle(25, 63,  6, 17, id(c_temp));     // mercury
+      it.filled_circle(28, 86, 9, id(c_label));             // bulb outer
+      it.filled_circle(28, 86, 7, id(c_temp));              // bulb fill
+      it.line(34, 58, 38, 58, id(c_label));                 // ticks
+      it.line(34, 64, 38, 64, id(c_label));
+      it.line(34, 70, 38, 70, id(c_label));
+
+      it.print(55, 52, id(font_label), id(c_label), "TEMPERATURE");
+      if (id(bmp_temp).has_state()) {
+        it.printf(55, 66, id(font_value_large), id(c_temp), "%.1f\u00b0F", id(bmp_temp).state);
+      } else {
+        it.print(55, 66, id(font_value_large), id(c_temp), "--.-\u00b0F");
+      }
+
+      it.filled_rectangle(0, 123, 240, 1, id(c_divider));
+
+      // ────────────────────────────────────────────────────────
+      // HUMIDITY ROW  (y 124-200)
+      // ────────────────────────────────────────────────────────
+
+      // Water drop icon
+      it.filled_triangle(28, 130, 19, 144, 37, 144, id(c_humid));
+      it.filled_circle(28, 144, 9, id(c_humid));
+
+      it.print(55, 130, id(font_label), id(c_label), "HUMIDITY");
+      if (id(dht_humidity).has_state()) {
+        it.printf(55, 143, id(font_value_large), id(c_humid), "%.0f%%", id(dht_humidity).state);
+      } else {
+        it.print(55, 143, id(font_value_large), id(c_humid), "--%");
+      }
+
+      it.filled_rectangle(0, 201, 240, 1, id(c_divider));
+
+      // ────────────────────────────────────────────────────────
+      // PRESSURE ROW  (y 202-320)
+      // ────────────────────────────────────────────────────────
+
+      // Gauge icon - two-pixel arc with dynamic needle
+      it.circle(28, 231, 15, id(c_press));
+      it.circle(28, 231, 14, id(c_press));
+      it.filled_rectangle(12, 231, 33, 17, id(c_bg));       // erase lower half
+      it.line(13, 231, 43, 231, id(c_press));                // base line
+      it.line(14, 228, 18, 224, id(c_label));                // left tick
+      it.line(28, 216, 28, 220, id(c_label));                // top tick
+      it.line(42, 228, 38, 224, id(c_label));                // right tick
+
+      if (id(bmp_pressure).has_state()) {
+        // 970 hPa = 180 deg (left), 1040 hPa = 0 deg (right)
+        float norm = (id(bmp_pressure).state - 970.0f) / 70.0f;
+        norm = norm < 0.0f ? 0.0f : (norm > 1.0f ? 1.0f : norm);
+        float angle = (1.0f - norm) * M_PI;
+        int nx = 28 + (int)(cosf(angle) * 11.0f);
+        int ny = 231 - (int)(sinf(angle) * 11.0f);
+        it.line(28, 231, nx, ny, id(c_white));
+        it.filled_circle(28, 231, 2, id(c_white));
+      }
+
+      it.print(55, 207, id(font_label), id(c_label), "PRESSURE");
+      if (id(bmp_pressure).has_state()) {
+        it.printf(55, 224, id(font_value_medium), id(c_press), "%.1f hPa", id(bmp_pressure).state);
+      } else {
+        it.print(55, 224, id(font_value_medium), id(c_press), "--- hPa");
+      }
+
+      // Pressure bar
+      it.rectangle(10, 268, 220, 22, id(c_label));
+      it.filled_rectangle(11, 269, 218, 20, id(c_bar_bg));
+      if (id(bmp_pressure).has_state()) {
+        float p = id(bmp_pressure).state;
+        float clamped = p < 970.0f ? 970.0f : (p > 1040.0f ? 1040.0f : p);
+        int fill_w = (int)((clamped - 970.0f) / 70.0f * 218.0f);
+        bool warn = (p < 1005.0f || p > 1025.0f);
+        if (fill_w > 0)
+          it.filled_rectangle(11, 269, fill_w, 20, warn ? id(c_press_warn) : id(c_press));
+      }
+      it.print(10, 294, id(font_label), id(c_label), "970");
+      it.print(230, 294, id(font_label), id(c_label), TextAlign::TOP_RIGHT, "1040 hPa");
+      int tick_x = 10 + (int)((1013.0f - 970.0f) / 70.0f * 218.0f);
+      it.line(tick_x, 290, tick_x, 295, id(c_label));

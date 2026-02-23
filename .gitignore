@@ -1,0 +1,9 @@
+# ESPHome build artifacts
+.esphome/
+.pioenvs/
+.piolibdeps/
+__pycache__/
+*.pyc
+
+# Secrets - never commit real credentials
+secrets.yaml
